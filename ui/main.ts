@@ -28,7 +28,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
           <span class="brand-mark">${icon}</span>
           <span class="text-sm font-semibold tracking-wide text-white">media<span class="text-lime">drop</span></span>
         </a>
-        <span class="desktop-pill"><span class="status-dot"></span> DESKTOP APP</span>
+        <span id="platform-pill" class="desktop-pill"><span class="status-dot"></span> <span id="platform-name">DESKTOP APP</span></span>
       </header>
 
       <section class="hero-grid mt-12 grid items-center gap-10 lg:mt-16 lg:grid-cols-[1.05fr_0.95fr] lg:gap-16">
@@ -118,7 +118,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
 
       <footer class="mt-16 flex flex-col gap-3 border-t border-white/[0.08] pt-5 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
         <span>For content you have permission to download.</span>
-        <span>Powered by yt-dlp</span>
+        <span id="backend-label">Powered by yt-dlp</span>
       </footer>
     </div>
   </main>
@@ -142,10 +142,37 @@ const progressBar = document.querySelector<HTMLDivElement>("#progress-bar")!;
 const downloadActions = document.querySelector<HTMLDivElement>("#download-actions")!;
 const openFolderButton = document.querySelector<HTMLButtonElement>("#open-folder")!;
 const openFileButton = document.querySelector<HTMLButtonElement>("#open-file")!;
+const platformName = document.querySelector<HTMLSpanElement>("#platform-name")!;
+const backendLabel = document.querySelector<HTMLSpanElement>("#backend-label")!;
 
 let isDownloading = false;
+let isMobile = false;
+let isAndroid = false;
+let mobilePlatformError: string | null = null;
 let outputDir: string | null = null;
 let completedDownload: DownloadResult | null = null;
+
+const mobilePlatformReady = Promise.all([
+  invoke<boolean>("is_mobile"),
+  invoke<boolean>("is_android"),
+])
+  .then(([mobile, android]) => {
+    isMobile = mobile;
+    isAndroid = android;
+    if (mobile) {
+      platformName.textContent = "MOBILE APP";
+      backendLabel.textContent = "Powered by rust-dlp";
+      chooseFolderButton.hidden = true;
+      folderLabel.textContent = android ? "Download/Media Downloader" : "App storage (private)";
+      folderLabel.title = android
+        ? "Downloads are saved to your shared Downloads folder"
+        : "Downloads are stored in the app's private storage";
+    }
+  })
+  .catch((error) => {
+    mobilePlatformError = String(error);
+    console.error("Could not detect the app platform:", error);
+  });
 
 function showStatus(kind: "loading" | "success" | "error", title: string, message: string) {
   statusPanel.hidden = false;
@@ -215,6 +242,10 @@ form.addEventListener("submit", async (event) => {
   showStatus("loading", "Getting your download ready", "This can take a little while for larger videos.");
 
   try {
+    await mobilePlatformReady;
+    if (mobilePlatformError) {
+      throw new Error(`Could not detect the app platform: ${mobilePlatformError}`);
+    }
     await progressListener;
     const result = await invoke<DownloadResult>("download_media", {
       request: {
@@ -228,12 +259,16 @@ form.addEventListener("submit", async (event) => {
       "success",
       "Download complete",
       result.filePath
-        ? `Saved to ${result.folderPath}`
+        ? isAndroid
+            ? `Saved to ${result.folderPath}`
+            : isMobile
+              ? "Saved to app storage. Export and open actions are not available yet."
+          : `Saved to ${result.folderPath}`
         : `Saved to ${result.folderPath}. The file path could not be determined.`,
     );
     statusDetail.textContent = "✓";
     openFileButton.hidden = !result.filePath;
-    downloadActions.hidden = false;
+    downloadActions.hidden = isMobile;
     progressTrack.hidden = false;
     progressTrack.classList.remove("indeterminate");
     progressTrack.setAttribute("aria-valuenow", "100");
